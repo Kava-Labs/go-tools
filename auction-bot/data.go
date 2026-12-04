@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"math/big"
 	"strconv"
 
-	"github.com/cosmos/cosmos-sdk/codec"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	grpctypes "github.com/cosmos/cosmos-sdk/types/grpc"
 	auctiontypes "github.com/kava-labs/kava/x/auction/types"
@@ -22,12 +20,13 @@ type AssetInfo struct {
 }
 
 type AuctionData struct {
-	Assets       map[string]AssetInfo
-	Auctions     []auctiontypes.Auction
-	BidIncrement sdk.Dec
+	Assets          map[string]AssetInfo
+	Auctions        []auctiontypes.Auction
+	BidIncrement    sdk.Dec
+	UnpricedMarkets map[string]string // denom to spot market ID
 }
 
-func GetAuctionData(client GrpcClient, cdc codec.Codec) (*AuctionData, error) {
+func GetAuctionData(client GrpcClient, priceOverrides map[string]sdk.Dec) (*AuctionData, error) {
 	// fetch latest block to get height
 	latestHeight, err := client.LatestHeight()
 	if err != nil {
@@ -55,19 +54,31 @@ func GetAuctionData(client GrpcClient, cdc codec.Codec) (*AuctionData, error) {
 	}
 
 	markets := deduplicateMarkets(cdpParamsRes.Params.CollateralParams, hardParamsRes.Params.MoneyMarkets)
+	return buildAuctionData(auctions, markets, pricesRes.Prices, priceOverrides), nil
+}
 
-	// map price data
+func buildAuctionData(
+	auctions []auctiontypes.Auction,
+	markets []auctionMarket,
+	prices types.CurrentPriceResponses,
+	priceOverrides map[string]sdk.Dec,
+) *AuctionData {
 	priceData := make(map[string]sdk.Dec)
-	for _, price := range pricesRes.Prices {
+	for _, price := range prices {
 		priceData[price.MarketID] = price.Price
 	}
 
 	// loop markets and create AssetInfo
 	assetInfo := make(map[string]AssetInfo)
+	unpriced := make(map[string]string)
 	for _, market := range markets {
-		price, ok := priceData[market.SpotMarketID]
-		if !ok {
-			return nil, fmt.Errorf("no price for market id %s", market.SpotMarketID)
+		price := priceData[market.SpotMarketID]
+		if override, ok := priceOverrides[market.Denom]; ok {
+			price = override
+		}
+		if price.IsNil() || !price.IsPositive() || market.ConversionFactor.IsNil() || !market.ConversionFactor.IsPositive() {
+			unpriced[market.Denom] = market.SpotMarketID
+			continue
 		}
 
 		assetInfo[market.Denom] = AssetInfo{
@@ -77,10 +88,11 @@ func GetAuctionData(client GrpcClient, cdc codec.Codec) (*AuctionData, error) {
 	}
 
 	return &AuctionData{
-		Assets:       assetInfo,
-		Auctions:     auctions,
-		BidIncrement: sdk.MustNewDecFromStr("0.01"), // TODO could fetch increment from chain
-	}, nil
+		Assets:          assetInfo,
+		Auctions:        auctions,
+		BidIncrement:    sdk.MustNewDecFromStr("0.01"), // TODO could fetch increment from chain
+		UnpricedMarkets: unpriced,
+	}
 }
 
 func ctxAtHeight(height int64) context.Context {
@@ -98,10 +110,7 @@ func deduplicateMarkets(cdpMarkets cdptypes.CollateralParams, hardMarkets hardty
 		if seen {
 			continue
 		}
-		conversionFactor := cdpMarket.ConversionFactor
-		i := big.NewInt(10)
-		i.Exp(i, conversionFactor.BigInt(), nil)
-		markets = append(markets, auctionMarket{cdpMarket.Denom, cdpMarket.SpotMarketID, sdk.NewIntFromBigInt(i)})
+		markets = append(markets, auctionMarket{cdpMarket.Denom, cdpMarket.SpotMarketID, cdpConversionFactor(cdpMarket.ConversionFactor)})
 		seenDenoms[cdpMarket.Denom] = true
 	}
 	for _, hardMarket := range hardMarkets {
@@ -113,6 +122,14 @@ func deduplicateMarkets(cdpMarkets cdptypes.CollateralParams, hardMarkets hardty
 		seenDenoms[hardMarket.Denom] = true
 	}
 	return markets
+}
+
+func cdpConversionFactor(exponent sdk.Int) sdk.Int {
+	// 10^77 is the largest power of ten that fits in an SDK integer.
+	if exponent.IsNil() || exponent.IsNegative() || exponent.GT(sdk.NewInt(77)) {
+		return sdk.Int{}
+	}
+	return sdk.NewIntFromBigInt(new(big.Int).Exp(big.NewInt(10), exponent.BigInt(), nil))
 }
 
 type auctionMarket struct {

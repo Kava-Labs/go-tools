@@ -61,6 +61,8 @@ Auction alerts tracks ongoing auctions on the Kava Chain and alerts for:
 - Total value of auctions above configured value
 - Percentage price deviation of auction clearing price above configured value
 
+When a spot price is missing, the total includes every lot with a known price. If that subtotal meets the threshold, the alert reports a lower bound and the number of lots priced. Individual auction alerts require prices for both the lot and the bid.
+
 Runs with:
 ```bash
 go run . auctions run

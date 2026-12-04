@@ -1,6 +1,9 @@
 package ascendex
 
 import (
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -8,27 +11,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestAscendexClient(t *testing.T) {
 	client := NewAscendexHttpClient()
+	client.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, http.MethodGet, r.Method)
+		require.Equal(t, "/api/pro/v1/ticker", r.URL.Path)
+		require.Equal(t, "USDX/USDT", r.URL.Query().Get("symbol"))
+		const ticker = `{"code":0,"data":{"symbol":"USDX/USDT","open":"0.98","close":"0.97","high":"0.99","low":"0.95","volume":"42","ask":["0.98","3"],"bid":["0.96","4"]}}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(ticker))}, nil
+	})
 	summary, err := client.Ticker("USDX/USDT")
 	require.NoError(t, err)
-
-	assert.Equal(t, "USDX/USDT", summary.Symbol)
-
-	values := []struct {
-		Amount sdk.Dec
-		Name   string
-	}{
-		{Amount: summary.Open, Name: "Open"},
-		{Amount: summary.Close, Name: "Close"},
-		{Amount: summary.High, Name: "High"},
-		{Amount: summary.Low, Name: "Low"},
-	}
-
-	for _, v := range values {
-		assert.True(t, v.Amount.GT(sdk.MustNewDecFromStr("0.5")) &&
-			v.Amount.LT(sdk.MustNewDecFromStr("1.5")), "USDX/USDT %v should be between 0.5 - 1.5", v.Name)
-	}
+	dec := sdk.MustNewDecFromStr
+	require.Equal(t, SymbolSummary{
+		Symbol: "USDX/USDT", Open: dec("0.98"), Close: dec("0.97"),
+		High: dec("0.99"), Low: dec("0.95"), Volume: dec("42"),
+		Ask: []sdk.Dec{dec("0.98"), dec("3")}, Bid: []sdk.Dec{dec("0.96"), dec("4")},
+	}, summary)
 }
 
 func TestAscendexMockClient(t *testing.T) {

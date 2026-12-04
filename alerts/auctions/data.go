@@ -1,7 +1,6 @@
 package auctions
 
 import (
-	"fmt"
 	"math/big"
 
 	sdkmath "cosmossdk.io/math"
@@ -21,6 +20,8 @@ type AssetInfo struct {
 type AuctionData struct {
 	Assets   map[string]AssetInfo
 	Auctions []auctiontypes.Auction
+	// UnpricedMarkets maps each denom excluded from Assets to its spot market ID.
+	UnpricedMarkets map[string]string
 }
 
 // GetAuctionData returns AuctionData for current auctions
@@ -68,10 +69,12 @@ func getAuctionDataAtHeight(client AuctionClient, height int64) (*AuctionData, e
 
 	// loop markets and create AssetInfo
 	assetInfo := make(map[string]AssetInfo)
+	unpriced := make(map[string]string)
 	for _, market := range markets {
-		price, ok := priceData[market.SpotMarketID]
-		if !ok {
-			return nil, fmt.Errorf("no price for market id %s", market.SpotMarketID)
+		price := priceData[market.SpotMarketID]
+		if price.IsNil() || !price.IsPositive() || market.ConversionFactor.IsNil() || !market.ConversionFactor.IsPositive() {
+			unpriced[market.Denom] = market.SpotMarketID
+			continue
 		}
 		assetInfo[market.Denom] = AssetInfo{
 			Price:            price,
@@ -80,8 +83,9 @@ func getAuctionDataAtHeight(client AuctionClient, height int64) (*AuctionData, e
 	}
 
 	return &AuctionData{
-		Assets:   assetInfo,
-		Auctions: auctions,
+		Assets:          assetInfo,
+		Auctions:        auctions,
+		UnpricedMarkets: unpriced,
 	}, nil
 }
 
@@ -95,10 +99,7 @@ func deduplicateMarkets(cdpMarkets cdptypes.CollateralParams, hardMarkets hardty
 		if seen {
 			continue
 		}
-		conversionFactor := cdpMarket.ConversionFactor
-		i := big.NewInt(10)
-		i.Exp(i, conversionFactor.BigInt(), nil)
-		markets = append(markets, auctionMarket{cdpMarket.Denom, cdpMarket.SpotMarketID, sdk.NewIntFromBigInt(i)})
+		markets = append(markets, auctionMarket{cdpMarket.Denom, cdpMarket.SpotMarketID, cdpConversionFactor(cdpMarket.ConversionFactor)})
 		seenDenoms[cdpMarket.Denom] = true
 	}
 	for _, hardMarket := range hardMarkets {
@@ -110,6 +111,14 @@ func deduplicateMarkets(cdpMarkets cdptypes.CollateralParams, hardMarkets hardty
 		seenDenoms[hardMarket.Denom] = true
 	}
 	return markets
+}
+
+func cdpConversionFactor(exponent sdk.Int) sdk.Int {
+	// 10^77 is the largest power of ten that fits in an SDK integer.
+	if exponent.IsNil() || exponent.IsNegative() || exponent.GT(sdk.NewInt(77)) {
+		return sdk.Int{}
+	}
+	return sdk.NewIntFromBigInt(new(big.Int).Exp(big.NewInt(10), exponent.BigInt(), nil))
 }
 
 type auctionMarket struct {

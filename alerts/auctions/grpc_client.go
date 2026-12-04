@@ -135,11 +135,15 @@ func (c *GrpcAuctionClient) GetAuctions(height int64) ([]auctiontypes.Auction, e
 			if err = c.cdc.UnpackAny(anyAuction, &auction); err != nil {
 				return nil, fmt.Errorf("failed to unpack auction: %w", err)
 			}
+			if auction == nil {
+				return nil, fmt.Errorf("empty auction in gRPC response")
+			}
 
 			auctions = append(auctions, auction)
 		}
 
-		if auctionsResponse.Pagination == nil || auctionsResponse.Pagination.NextKey == nil {
+		key = auctionsResponse.GetPagination().GetNextKey()
+		if len(key) == 0 {
 			break
 		}
 	}

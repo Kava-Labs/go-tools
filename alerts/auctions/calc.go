@@ -18,21 +18,38 @@ type AuctionInfo struct {
 // AuctionInfos is an array of AuctionInfo
 type AuctionInfos []AuctionInfo
 
-func CalculateTotalAuctionsUSDValue(data *AuctionData) (sdk.Dec, error) {
-	totalValue := sdk.NewDec(0)
+// AuctionLotValue is the USD value of the lots that could be priced in a snapshot.
+type AuctionLotValue struct {
+	KnownUSD   sdk.Dec
+	PricedLots int
+	TotalLots  int
+}
 
+// SummarizeAuctionLots values each lot independently of its auction's bid.
+func SummarizeAuctionLots(data *AuctionData) AuctionLotValue {
+	value := AuctionLotValue{KnownUSD: sdk.ZeroDec(), TotalLots: len(data.Auctions)}
 	for _, auction := range data.Auctions {
 		lot := auction.GetLot()
 		assetInfo, ok := data.Assets[lot.Denom]
 		if !ok {
-			return sdk.Dec{}, fmt.Errorf("missing asset info for %s", lot.Denom)
+			continue
 		}
 
 		usdValue := CalculateUSDValue(lot, assetInfo)
-		totalValue = totalValue.Add(usdValue)
+		value.KnownUSD = value.KnownUSD.Add(usdValue)
+		value.PricedLots++
 	}
+	return value
+}
 
-	return totalValue, nil
+// CalculateTotalAuctionsUSDValue requires a complete valuation. Use SummarizeAuctionLots
+// for the known value and coverage when the pricefeed is incomplete.
+func CalculateTotalAuctionsUSDValue(data *AuctionData) (sdk.Dec, error) {
+	value := SummarizeAuctionLots(data)
+	if value.PricedLots < value.TotalLots {
+		return sdk.Dec{}, fmt.Errorf("could only price %d of %d auction lots", value.PricedLots, value.TotalLots)
+	}
+	return value.KnownUSD, nil
 }
 
 // CalculateUSDValue calculates the USD value of a given Coin and AssetInfo
@@ -54,10 +71,10 @@ func CheckInefficientAuctions(data *AuctionData, thresholdUSD, thresholdRatio sd
 		lot := auction.GetLot()
 		lotAssetInfo, ok := data.Assets[lot.Denom]
 		if !ok {
-			return []auctiontypes.Auction{}, fmt.Errorf("missing asset info for %s", lot.Denom)
+			continue
 		}
 		usdValueLot := CalculateUSDValue(lot, lotAssetInfo)
-		if usdValueLot.LT(thresholdUSD) {
+		if usdValueLot.IsZero() || usdValueLot.LT(thresholdUSD) {
 			continue
 		}
 
@@ -65,7 +82,7 @@ func CheckInefficientAuctions(data *AuctionData, thresholdUSD, thresholdRatio sd
 		bid := auction.GetBid()
 		bidAssetInfo, ok := data.Assets[bid.Denom]
 		if !ok {
-			return []auctiontypes.Auction{}, fmt.Errorf("missing asset info for %s", bid.Denom)
+			continue
 		}
 		usdValueBid := CalculateUSDValue(bid, bidAssetInfo)
 		ratio := usdValueBid.Quo(usdValueLot)

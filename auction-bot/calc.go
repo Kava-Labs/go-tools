@@ -162,20 +162,10 @@ func handleReverseCollateralAuction(
 	collateralAuction := auction.(*auctiontypes.CollateralAuction)
 	assetInfoLot, ok := assetInfo[collateralAuction.Lot.Denom]
 	if !ok {
-		logger.Error().
-			Uint64("auction id", auction.GetID()).
-			Str("log denom", collateralAuction.Lot.Denom).
-			Msg("lot asset info missing, exiting")
-
 		return AuctionInfo{}, false
 	}
 	assetInfoBid, ok := assetInfo[collateralAuction.MaxBid.Denom]
 	if !ok {
-		logger.Error().
-			Uint64("auction id", auction.GetID()).
-			Str("maxbid denom", collateralAuction.MaxBid.Denom).
-			Msg("max bid asset info missing, exiting")
-
 		return AuctionInfo{}, false
 	}
 
@@ -215,20 +205,10 @@ func handleReverseDebtAuction(
 	debtAuction := auction.(*auctiontypes.DebtAuction)
 	assetInfoLot, ok := assetInfo[debtAuction.Lot.Denom]
 	if !ok {
-		logger.Error().
-			Uint64("auction id", debtAuction.ID).
-			Str("log denom", debtAuction.Lot.Denom).
-			Msg("reverse debt lot asset info missing")
-
 		return AuctionInfo{}, false
 	}
 	assetInfoBid, ok := assetInfo[debtAuction.Bid.Denom]
 	if !ok {
-		logger.Error().
-			Uint64("auction id", debtAuction.ID).
-			Str("bid denom", debtAuction.Bid.Denom).
-			Msg("reverse debt lot bid asset info missing")
-
 		return AuctionInfo{}, false
 	}
 

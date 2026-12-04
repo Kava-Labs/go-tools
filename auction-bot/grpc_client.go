@@ -141,13 +141,15 @@ func (c *GrpcClient) AllAuctions(ctx context.Context) ([]auctiontypes.Auction, e
 			if err = c.cdc.UnpackAny(anyAuction, &auction); err != nil {
 				return nil, fmt.Errorf("failed to unpack auction: %w", err)
 			}
+			if auction == nil {
+				return nil, fmt.Errorf("empty auction in gRPC response")
+			}
 
 			auctions = append(auctions, auction)
 		}
 
-		key = auctionsRes.Pagination.NextKey
-
-		if len(auctionsRes.Auctions) < PageLimit {
+		key = auctionsRes.GetPagination().GetNextKey()
+		if len(key) == 0 {
 			return auctions, nil
 		}
 	}

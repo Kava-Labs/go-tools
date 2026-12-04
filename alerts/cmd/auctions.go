@@ -100,6 +100,9 @@ var runAuctionsCmd = &cobra.Command{
 				continue
 			}
 
+			if len(data.UnpricedMarkets) > 0 {
+				logger.Info("auction markets unavailable for valuation", "unpricedMarkets", data.UnpricedMarkets)
+			}
 			logger.Info(fmt.Sprintf("checking %d auctions", len(data.Auctions)))
 
 			inEfficientAuctions, err := auctions.CheckInefficientAuctions(data, config.InefficientAuctionUSDThreshold, config.InefficientRatio, config.InefficientTimeRemaining)
@@ -149,23 +152,18 @@ var runAuctionsCmd = &cobra.Command{
 
 			}
 
-			totalValue, err := auctions.CalculateTotalAuctionsUSDValue(data)
-			if err != nil {
-				logger.Error(err.Error())
+			value := auctions.SummarizeAuctionLots(data)
+			valueMsg, meetsThreshold := collateralValueMessage(value, config.UsdThreshold)
+			if value.PricedLots == value.TotalLots {
+				logger.Info(fmt.Sprintf("Total auction value $%s", value.KnownUSD))
+			} else {
+				logger.Info(valueMsg, "knownUSD", value.KnownUSD)
+			}
+			if !meetsThreshold {
 				continue
 			}
 
-			logger.Info(fmt.Sprintf("Total auction value $%s", totalValue))
-
-			// Total value has not exceeded threshold, continue
-			if totalValue.LT(config.UsdThreshold) {
-				continue
-			}
-
-			warningMsg := fmt.Sprintf(
-				"Elevated auction activity:\nTotal collateral value: $%s",
-				strings.Split(totalValue.String(), ".")[0],
-			)
+			warningMsg := "Elevated auction activity:\n" + valueMsg
 			logger.Info(warningMsg)
 
 			lastAlert, canAlert, err := alerter.GetAndSaveLastAlert(&auctionDB, config.AlertFrequency)
@@ -192,6 +190,17 @@ var runAuctionsCmd = &cobra.Command{
 			}
 		}
 	},
+}
+
+func collateralValueMessage(value auctions.AuctionLotValue, threshold sdk.Dec) (string, bool) {
+	if value.PricedLots < value.TotalLots {
+		if value.PricedLots == 0 {
+			return fmt.Sprintf("Collateral value unavailable (0 of %d lots priced)", value.TotalLots), false
+		}
+		return fmt.Sprintf("Known collateral value: at least $%s (%d of %d lots priced)",
+			value.KnownUSD.TruncateInt(), value.PricedLots, value.TotalLots), value.KnownUSD.GTE(threshold)
+	}
+	return fmt.Sprintf("Total collateral value: $%s", value.KnownUSD.TruncateInt()), value.PricedLots > 0 && value.KnownUSD.GTE(threshold)
 }
 
 func init() {

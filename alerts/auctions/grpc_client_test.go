@@ -1,13 +1,20 @@
 package auctions
 
 import (
+	"context"
 	"log"
 	"os"
 	"testing"
 
-	"github.com/kava-labs/kava/app"
+	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
+	grpctypes "github.com/cosmos/cosmos-sdk/types/grpc"
+	"github.com/cosmos/cosmos-sdk/types/query"
 	kava "github.com/kava-labs/kava/app"
 	kavagrpc "github.com/kava-labs/kava/client/grpc"
+	kavaquery "github.com/kava-labs/kava/client/grpc/query"
+	auctiontypes "github.com/kava-labs/kava/x/auction/types"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +27,7 @@ var pruningQueryClient AuctionClient
 var dataQueryClient AuctionClient
 
 func TestMain(m *testing.M) {
-	app.SetSDKConfig()
+	kava.SetSDKConfig()
 
 	// Create codec for messages
 	encodingConfig := kava.MakeEncodingConfig()
@@ -80,6 +87,66 @@ func TestGrpcGetAuctions(t *testing.T) {
 		require.NotEmpty(t, auction.GetLot())
 		require.NotEmpty(t, auction.GetBid())
 		require.NotEmpty(t, auction.GetEndTime())
+	}
+}
+
+type auctionPageFixture struct {
+	auctiontypes.QueryClient
+	t     *testing.T
+	pages map[string]*auctiontypes.QueryAuctionsResponse
+}
+
+func (f *auctionPageFixture) Auctions(ctx context.Context, req *auctiontypes.QueryAuctionsRequest, _ ...grpc.CallOption) (*auctiontypes.QueryAuctionsResponse, error) {
+	f.t.Helper()
+	md, _ := metadata.FromOutgoingContext(ctx)
+	require.Equal(f.t, []string{"123"}, md.Get(grpctypes.GRPCBlockHeightHeader))
+	key := string(req.Pagination.Key)
+	page, ok := f.pages[key]
+	require.Truef(f.t, ok, "unexpected or repeated page key %q", key)
+	delete(f.pages, key)
+	return page, nil
+}
+
+func TestGrpcAuctionPages(t *testing.T) {
+	cdc := kava.MakeEncodingConfig().Marshaler
+	pack := func(auction auctiontypes.Auction) *codectypes.Any {
+		wire, err := cdc.MarshalInterface(auction)
+		require.NoError(t, err)
+		var packed codectypes.Any
+		cdc.MustUnmarshal(wire, &packed)
+		return &packed
+	}
+	first := pack(&auctiontypes.CollateralAuction{BaseAuction: auctiontypes.BaseAuction{ID: 11}})
+	last := pack(&auctiontypes.DebtAuction{BaseAuction: auctiontypes.BaseAuction{ID: 12}})
+	for _, tc := range []struct {
+		name  string
+		last  *codectypes.Any
+		valid bool
+	}{
+		{"registered auction", last, true},
+		{"missing type", &codectypes.Any{}, false},
+		{"unknown type", &codectypes.Any{TypeUrl: "/unknown.Auction"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pages := &auctionPageFixture{t: t, pages: map[string]*auctiontypes.QueryAuctionsResponse{
+				"":       {Auctions: []*codectypes.Any{first}, Pagination: &query.PageResponse{NextKey: []byte("second")}},
+				"second": {Auctions: []*codectypes.Any{tc.last}, Pagination: &query.PageResponse{NextKey: []byte{}}},
+			}}
+			client := NewGrpcAuctionClient(&kavagrpc.KavaGrpcClient{Query: &kavaquery.QueryClient{Auction: pages}}, cdc)
+			got, err := client.GetAuctions(123)
+			require.Empty(t, pages.pages)
+			if !tc.valid {
+				require.Error(t, err)
+				require.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			require.IsType(t, &auctiontypes.CollateralAuction{}, got[0])
+			require.EqualValues(t, 11, got[0].GetID())
+			require.IsType(t, &auctiontypes.DebtAuction{}, got[1])
+			require.EqualValues(t, 12, got[1].GetID())
+		})
 	}
 }
 

@@ -129,7 +129,7 @@ func main() {
 
 	priceErrors := 0
 	for {
-		data, err := GetAuctionData(grpcClient, encodingConfig.Marshaler)
+		data, err := GetAuctionData(grpcClient, config.PriceOverrides)
 		if err != nil {
 			logger.Error().
 				Err(err).
@@ -145,11 +145,8 @@ func main() {
 		logger.Info().Msgf("fetched prices after %d attempt(s)\n", priceErrors+1)
 		priceErrors = 0
 
-		// apply price overrides
-		for denom, price := range config.PriceOverrides {
-			info := data.Assets[denom]
-			info.Price = price
-			data.Assets[denom] = info
+		if len(data.UnpricedMarkets) > 0 {
+			logger.Warn().Interface("unpricedMarkets", data.UnpricedMarkets).Msg("auction markets unavailable for valuation")
 		}
 
 		latestHeight, err := grpcClient.LatestHeight()

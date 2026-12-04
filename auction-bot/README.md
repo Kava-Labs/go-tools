@@ -26,6 +26,8 @@ BID_INTERVAL="10m"
 PRICE_OVERRIDES="{\"usdc\": \"1.00\",\"example\":\"1.234\"}"
 ```
 
+Leave `PRICE_OVERRIDES` unset for normal deployment. The bot uses Kava's on-chain prices and skips auctions whose lot or bid asset lacks a usable price. It reevaluates them on the next poll. Setting an override supplies a fixed USD price per whole asset for that denom, even when an oracle quote is available. The override uses the market's on-chain conversion factor and takes precedence until you remove it and restart the bot. Auction alerts always use on-chain prices.
+
 ## Usage
 
 ```
