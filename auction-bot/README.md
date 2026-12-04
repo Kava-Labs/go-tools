@@ -2,6 +2,10 @@
 
 Automated bot for bidding on collateral and debt auctions on the Kava platform. Note - only compatible with v0.14+ of `kava`.
 
+## Docker image
+
+From the repository root, run `make -C auction-bot docker-build`. This builds the bot with the local `signing` module and loads the Linux amd64 image into local Docker as `auction-bot-service:<short-git-commit>`. To publish to ECR, use the existing `docker-login` and `docker-build-and-push` targets.
+
 ## Setup
 
 Create a `.env` file:

@@ -2,6 +2,10 @@
 
 Bot for sending alerts to Slack for various events on the Kava blockchain.
 
+## Docker image
+
+From the repository root, run `make -C alerts docker-build`. This loads the Linux amd64 image into local Docker as `alerts:<short-git-commit>`. To check the CLI, run `docker run --rm "alerts:$(git rev-parse --short HEAD)" /alerts auctions --help`.
+
 ## Slack Setup
 
 1. Create a Slack Workflow that starts with webhook

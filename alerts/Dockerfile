@@ -1,11 +1,11 @@
-FROM golang:1.21.9-bullseye AS build-env
+FROM golang:1.21.9-bookworm AS build-env
 
 ADD . /src
 RUN --mount=type=cache,target=/root/.cache/go-build \
       --mount=type=cache,target=/go/pkg/mod \
       cd /src && go build -o /alerts
 
-FROM debian:bullseye
+FROM debian:bookworm-slim
 
 RUN apt-get update \
       && apt-get install -y ca-certificates \

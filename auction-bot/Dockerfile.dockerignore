@@ -1,0 +1,7 @@
+**
+!auction-bot/go.mod
+!auction-bot/go.sum
+!auction-bot/*.go
+!signing/go.mod
+!signing/go.sum
+!signing/*.go
